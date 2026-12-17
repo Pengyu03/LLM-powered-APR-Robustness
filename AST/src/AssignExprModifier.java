@@ -1,66 +1,66 @@
+import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.MethodDeclaration;
-import com.github.javaparser.ast.expr.AssignExpr;
-import com.github.javaparser.ast.expr.BinaryExpr;
-import com.github.javaparser.ast.expr.Expression;
-import com.github.javaparser.ast.stmt.BlockStmt;
-import com.github.javaparser.ast.stmt.ExpressionStmt;
+import com.github.javaparser.ast.expr.*;
+import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
 
-import java.util.Optional;
-
+/** MR3 (generator ID 4). Match only the direct statements visited by the generator. */
 public class AssignExprModifier extends VoidVisitorAdapter<Void> {
-    @Override
-    public void visit(MethodDeclaration n, Void arg) {
-        super.visit(n, arg);
-
-        n.getBody().ifPresent(body -> {
-            for (int i = 0; i < body.getStatements().size(); i++) {
-                if (body.getStatement(i) instanceof ExpressionStmt) {
-                    ExpressionStmt stmt = (ExpressionStmt) body.getStatement(i);
-                    if (stmt.getExpression() instanceof AssignExpr) {
-                        AssignExpr assignExpr = (AssignExpr) stmt.getExpression();
-                        if (assignExpr.getValue() instanceof BinaryExpr) {
-                            BinaryExpr binaryExpr = (BinaryExpr) assignExpr.getValue();
-                            Expression left = binaryExpr.getLeft();
-                            Expression right = binaryExpr.getRight();
-
-                            // 检查赋值表达式的目标是否与二元表达式的一侧相同
-                            if (assignExpr.getTarget().equals(right) || assignExpr.getTarget().equals(left)) {
-                                // 确定非目标表达式
-                                Expression nonTargetExpr = assignExpr.getTarget().equals(left) ? right : left;
-
-                                // 创建新的复合赋值表达式
-                                AssignExpr newAssign = new AssignExpr(
-                                        assignExpr.getTarget().clone(), nonTargetExpr.clone(), getCorrespondingAssignOperator(binaryExpr.getOperator()));
-
-                                if (newAssign.getOperator() != null) { // 确保有对应的操作符
-                                    // 替换原始赋值表达式
-                                    stmt.setExpression(newAssign);
-                                    System.out.println("Replaced assign expression: " + assignExpr + " with " + newAssign);
-                                } else {
-                                    System.out.println("No corresponding operator found for: " + binaryExpr.getOperator());
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        });
+    private static AssignExpr candidate(Statement statement) {
+        if (!statement.isExpressionStmt()) return null;
+        Expression e = statement.asExpressionStmt().getExpression();
+        if (!e.isAssignExpr()) return null;
+        AssignExpr a = e.asAssignExpr();
+        if (a.getOperator() != AssignExpr.Operator.ASSIGN || !a.getValue().isBinaryExpr()) return null;
+        BinaryExpr b = a.getValue().asBinaryExpr();
+        if (!a.getTarget().equals(b.getLeft()) && !a.getTarget().equals(b.getRight())) return null;
+        return operator(b.getOperator()) == null ? null : a;
     }
 
-    private AssignExpr.Operator getCorrespondingAssignOperator(BinaryExpr.Operator binaryOperator) {
-        switch (binaryOperator) {
-            case PLUS:
-                return AssignExpr.Operator.PLUS;
-            case MINUS:
-                return AssignExpr.Operator.MINUS;
-            case MULTIPLY:
-                return AssignExpr.Operator.MULTIPLY;
-            case DIVIDE:
-                return AssignExpr.Operator.DIVIDE;
-            // 其他操作符可以根据需要添加
-            default:
-                return null; // 对于未处理的操作符，返回null
+    private static AssignExpr.Operator operator(BinaryExpr.Operator op) {
+        if (op == BinaryExpr.Operator.PLUS) return AssignExpr.Operator.PLUS;
+        if (op == BinaryExpr.Operator.MINUS) return AssignExpr.Operator.MINUS;
+        if (op == BinaryExpr.Operator.MULTIPLY) return AssignExpr.Operator.MULTIPLY;
+        if (op == BinaryExpr.Operator.DIVIDE) return AssignExpr.Operator.DIVIDE;
+        return null;
+    }
+
+    private static boolean eligible(AssignExpr a) {
+        if (!a.getTarget().isNameExpr()) return false;
+        BinaryExpr b = a.getValue().asBinaryExpr();
+        boolean left = a.getTarget().equals(b.getLeft());
+        Expression other = left ? b.getRight() : b.getLeft();
+        if (BinaryExprModifier.hasEffects(other)) return false;
+        if (left) return true;
+        // A commutative numeric operation is required when the target is on the right.
+        return (b.getOperator() == BinaryExpr.Operator.PLUS ||
+                b.getOperator() == BinaryExpr.Operator.MULTIPLY)
+                && BinaryExprModifier.numeric(a.getTarget())
+                && BinaryExprModifier.numeric(other);
+    }
+
+    static boolean applicable(CompilationUnit unit) {
+        for (MethodDeclaration method : unit.findAll(MethodDeclaration.class)) {
+            if (!method.getBody().isPresent()) continue;
+            for (Statement s : method.getBody().get().getStatements()) {
+                AssignExpr a = candidate(s);
+                if (a != null && !eligible(a)) return false;
+            }
         }
+        return true;
+    }
+
+    @Override public void visit(MethodDeclaration method, Void arg) {
+        super.visit(method, arg);
+        method.getBody().ifPresent(body -> {
+            for (Statement s : body.getStatements()) {
+                AssignExpr a = candidate(s);
+                if (a == null) continue;
+                BinaryExpr b = a.getValue().asBinaryExpr();
+                Expression other = a.getTarget().equals(b.getLeft()) ? b.getRight() : b.getLeft();
+                s.asExpressionStmt().setExpression(new AssignExpr(a.getTarget().clone(),
+                        other.clone(), operator(b.getOperator())));
+            }
+        });
     }
 }

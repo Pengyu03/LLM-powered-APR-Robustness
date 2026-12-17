@@ -1,56 +1,86 @@
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
-import com.github.javaparser.ast.expr.BooleanLiteralExpr;
-import com.github.javaparser.ast.expr.Expression;
-import com.github.javaparser.ast.stmt.BlockStmt;
-import com.github.javaparser.ast.stmt.ExpressionStmt;
-import com.github.javaparser.ast.stmt.ForStmt;
-import com.github.javaparser.ast.stmt.Statement;
-import com.github.javaparser.ast.stmt.WhileStmt;
+import com.github.javaparser.ast.body.*;
+import com.github.javaparser.ast.expr.*;
+import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
+import java.util.*;
 
+/** MR9 (ID 7). The archived rewrite places the initializer in the enclosing block. */
 public class ForToWhileLoopModifier extends VoidVisitorAdapter<Void> {
+    private static boolean targets(ContinueStmt c, ForStmt loop) {
+        Node n = c.getParentNode().orElse(null);
+        while (n != null) {
+            if (c.getLabel().isPresent()) {
+                if (n instanceof LabeledStmt && ((LabeledStmt)n).getLabel().equals(c.getLabel().get()))
+                    return ((LabeledStmt)n).getStatement() == loop;
+            } else if (n instanceof ForStmt || n instanceof ForEachStmt ||
+                       n instanceof WhileStmt || n instanceof DoStmt) return n == loop;
+            n = n.getParentNode().orElse(null);
+        }
+        return false;
+    }
+
+    private static boolean safe(ForStmt loop) {
+        if (!loop.getBody().isBlockStmt() || !(loop.getParentNode().orElse(null) instanceof BlockStmt))
+            return false;
+        if (!loop.getUpdate().isEmpty() && loop.getBody().findFirst(ContinueStmt.class,
+                c -> targets(c, loop)).isPresent()) return false;
+        BlockStmt parent = (BlockStmt)loop.getParentNode().get();
+        for (Expression init : loop.getInitialization()) {
+            if (!init.isVariableDeclarationExpr()) continue;
+            for (VariableDeclarator v : init.asVariableDeclarationExpr().getVariables()) {
+                String name = v.getNameAsString();
+                boolean after = false;
+                for (Statement sibling : parent.getStatements()) {
+                    if (sibling == loop) { after = true; continue; }
+                    if (sibling.findFirst(VariableDeclarator.class, x -> x.getNameAsString().equals(name)).isPresent()
+                            || sibling.findFirst(Parameter.class, x -> x.getNameAsString().equals(name)).isPresent())
+                        return false;
+                    if (after && sibling.findFirst(NameExpr.class, x -> x.getNameAsString().equals(name)).isPresent())
+                        return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    static boolean applicable(CompilationUnit unit) {
+        for (ForStmt loop : unit.findAll(ForStmt.class)) if (!safe(loop)) return false;
+        return true;
+    }
+
     @Override
     public void visit(ForStmt n, Void arg) {
         super.visit(n, arg);
 
-        // 创建while循环的条件，默认为true
         Expression compare = n.getCompare().orElse(new BooleanLiteralExpr(true));
 
-        // 创建while循环的体，包括原for循环体和更新表达式
         BlockStmt body = new BlockStmt();
 
-        // 将原for循环体添加到新的while循环体中
         n.getBody().ifBlockStmt(b -> body.getStatements().addAll(b.getStatements()));
-        // 将更新表达式添加到while循环体的末尾
         n.getUpdate().forEach(update -> body.addStatement(new ExpressionStmt(update)));
 
-        // 构造新的while循环
         WhileStmt whileStmt = new WhileStmt(compare, body);
 
         BlockStmt parentBlock = (BlockStmt) n.getParentNode().orElse(null);
         if (parentBlock == null) {
-            return; // 确保父节点是BlockStmt
+            return;
         }
 
-        // 计算for循环在父BlockStmt中的位置
         int index = parentBlock.getStatements().indexOf(n);
 
-        // 创建一个新的NodeList来存储修改后的语句
         NodeList<Statement> modifiedStatements = new NodeList<>();
 
-        // 添加原for循环之前的所有语句到modifiedStatements
         modifiedStatements.addAll(parentBlock.getStatements().subList(0, index));
 
-        // 如果原for循环有初始化表达式，将其作为独立语句添加
         n.getInitialization().forEach(init -> modifiedStatements.add(new ExpressionStmt(init)));
 
-        // 添加新构造的while循环到modifiedStatements
         modifiedStatements.add(whileStmt);
 
-        // 添加原for循环之后的所有语句到modifiedStatements
         modifiedStatements.addAll(parentBlock.getStatements().subList(index + 1, parentBlock.getStatements().size()));
 
-        // 使用新的语句列表替换原父BlockStmt中的语句
         parentBlock.setStatements(modifiedStatements);
     }
 }

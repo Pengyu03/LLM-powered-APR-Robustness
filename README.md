@@ -315,47 +315,40 @@ To ensure full transparency and reproducibility, we provide the complete breakdo
 | Lang-14 | Wraps-with/Unwraps-from | HANOI | Expression Fix, Single Line |
 | Math-89 | Wraps-with/Unwraps-from | SQRT | Expression Fix, Constant Change |
 
-### Implemention of Nine MRs Based on AST.
-Navigate to the `AST` directory and execute the following code to implemnt MRs:
+### Implementation of the nine MRs
 
-#### Defects4J: 
+Run the following commands in `AST` with Python 3 and Java 8 or later. The scripts use the existing `bin` directory and the bundled JavaParser JAR. Use a separate, empty output directory for each run.
 
-- Configuration Variables
+#### Defects4J
 
-  The corresponding code file is `per_Defects4J.py`. Before running the code, please modify the following variables according to your requirements:
+Supply the selected bug IDs for a model with `--bugs` or set `filenames` in `per_Defects4J.py`. The default input is `single_function_repair.json`.
 
-  * `input_directory`: The directory of the results after pre-processing, for example, `fixed_code_mistrallarge_pre`.
-  * `java_class_path`: The path to the Java library javaparser, for example, `javaparser-core-3.25.8.jar`, which located in the same directory.
-  * `output_directory`: The path where the perturbed code patch is stored, for example, `perturbated_result_Defects4J`.
-  * `filenames` : The path to the directory of the successful repaired samples/unsuccessful repaired samples.
+```shell
+python per_Defects4J.py --bugs Lang-33 Mockito-38 --output disturbed_d4j
+```
 
-- Running the Code
+#### QuixBugs
 
-  Ensure that you have correctly set the variables mentioned above.
+Point `--input` at a directory containing the selected Java programs.
 
-  Run the corresponding Python script to perform the task, for example:
-  ```python
-  $ python per_Defects4J.py
-  ```
-  
-#### QuixBugs: 
+```shell
+python per_QuixBugs.py --input java_programs --output disturbed_quix
+```
 
-  The corresponding code file is `per_QuixBugs.py`. Before running the code, please modify the following variables according to your requirements:
+The generator compares each single-rule output with the original after removing spaces and line breaks. It samples up to 20 combinations per distance from that list. A sampled combination is excluded if a selected rule fails its applicability check on the original input. Excluded combinations are not replaced. The final output uses the same text comparison as before. Sequence length counts selected IDs.
 
-  * `input_directory`: The path to the directory where the Java buggy program is stored in the QuixBugs dataset, for example, `QuixBugs/java_programs`.
-  * `java_class_path`: The path to the Java library javaparser, for example, `javaparser-core-3.25.8.jar`, which located in the same directory.
-  * `output_directory`: The path where the perturbed code patch is stored, for example, `perturbated_result_QuixBugs`.
+| Filename ID | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Paper rule | MR1 | MR6 | MR7 | MR3 | MR4 | MR8 | MR9 | MR5 | MR2 |
 
-- Running the Code
+To apply the same input checks to an existing draw, pass its directory as `--archive`. This reads the IDs from `<bug>/<bug>-<ids>.java` and copies eligible files unchanged. Use the same original inputs as in that draw. Fresh runs can differ because of random sampling, insertion positions and comment UUIDs.
 
-  Ensure that you have correctly set the variables mentioned above.
+```shell
+python per_Defects4J.py --archive original_d4j --output retained_d4j
+python per_QuixBugs.py --input java_programs --archive original_quix --output retained_quix
+```
 
-  Run the corresponding Python script to perform the task, for example:
-  ```python
-  $ python per_QuixBugs.py
-  ```
-
-#### After the above steps, we construct the test cases required for this experiment, namely Defect4J<sub>test</sub> and QuixBugs<sub>test</sub>. Details of the test cases construction results are as follows:
+The original test case construction is shown below.
 ![4cd488d9dbb31d6e099e99a718c0eb1](https://github.com/user-attachments/assets/a356cf13-82c9-41c1-a340-936359d857a6)
 
 ### LLM code patch generation after perturbation.

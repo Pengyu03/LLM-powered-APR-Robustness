@@ -2,14 +2,24 @@ import subprocess
 from itertools import combinations
 import random
 import os
+import argparse
+from pathlib import Path
+if __package__:
+    from .per_Defects4J import filter_archive
+else:
+    from per_Defects4J import filter_archive
 
 input_directory = "./java_programs"  # 输入文件夹路径
-java_class_path = "javaparser-core-3.25.8.jar"
-output_directory = f"disturbed"
-def run_java_program(java_code, perturbation_sequence):
+java_class_path = os.pathsep.join(("bin", "javaparser-core-3.25.8.jar"))
+output_directory = "disturbed"
+
+
+def run_java_program(java_code, perturbation_sequence, probe=False):
     global java_class_path
     perturbation_string = ",".join(map(str, perturbation_sequence))
     command = ['java', '-cp', java_class_path, 'Main', java_code, perturbation_string]
+    if probe:
+        command.append('--probe')
 
     try:
         result = subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -24,11 +34,11 @@ def run_java_program(java_code, perturbation_sequence):
 def extract_code(output):
     start_marker = "---START OF CODE---"
     end_marker = "---END OF CODE---"
-    start_idx = output.find(start_marker) + len(start_marker)
+    start_idx = output.find(start_marker)
     end_idx = output.find(end_marker)
-    if start_idx != -1 and end_idx != -1:
-        return output[start_idx:end_idx].strip()
-    return "No code block found."
+    if start_idx != -1 and end_idx > start_idx:
+        return output[start_idx + len(start_marker):end_idx].strip()
+    return None
 
 
 def is_valid_transformation(original_code, transformed_code):
@@ -40,7 +50,7 @@ def generate_valid_perturbations(java_code):
     valid_perturbations = []
 
     for perturbation in possible_perturbations:
-        transformed_code = run_java_program(java_code, [perturbation])
+        transformed_code = run_java_program(java_code, [perturbation], probe=True)
         if transformed_code and is_valid_transformation(java_code, transformed_code):
             valid_perturbations.append(perturbation)
 
@@ -69,21 +79,33 @@ def save_code_to_file(base_name, perturbation_sequence, code):
     file_path = os.path.join(directory, file_name)  # 完整的文件路径
 
     try:
-        with open(file_path, 'w') as file:
+        with open(file_path, 'w', encoding='utf-8') as file:
             file.write(code)  # 写入处理后的代码
         print(f"Code saved to {file_path}")
     except OSError as e:
         print(f"Failed to save file due to an OS error: {e}")
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--archive", help="Filter a previously generated directory of cases")
+    parser.add_argument("--output", default=output_directory)
+    parser.add_argument("--input", default=input_directory)
+    args = parser.parse_args()
+    output_directory = args.output
+    input_directory = args.input
 
+    if args.archive:
+        def read_original(name):
+            return (Path(input_directory) / (name + ".java")).read_text(encoding="utf-8")
+        filter_archive(args.archive, output_directory, read_original, java_class_path)
+        raise SystemExit(0)
 
     # 遍历输入文件夹中的所有 .java 文件
     for filename in os.listdir(input_directory):
         if filename.endswith(".java"):
             base_name = os.path.splitext(filename)[0]
             file_path = os.path.join(input_directory, filename)
-            with open(file_path, 'r') as file:
+            with open(file_path, 'r', encoding='utf-8') as file:
                 original_code = file.read()  # 读取原始代码
 
             valid_perturbations = generate_valid_perturbations(original_code)  # 生成有效的变换序列
